@@ -1,0 +1,16 @@
+# virtual environment
+.venv/
+venv/
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# generated test data (recreate with: python make_samples.py)
+samples/
+
+# macOS / editor
+.DS_Store
+.vscode/
+.idea/

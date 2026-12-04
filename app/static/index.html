@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Plagiarism Checker</title>
+<style>
+  :root { --bg:#fafafa; --card:#fff; --text:#1c1c1e; --muted:#6b6b70; --line:#e2e2e6; --accent:#3b5bdb; --warn:#c92a2a; --warnbg:#fff0f0; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161618; --card:#202024; --text:#ececf0; --muted:#9a9aa2; --line:#34343a; --accent:#7c93f5; --warn:#ff8787; --warnbg:#3a2224; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 16px 64px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  label { display:block; font-weight:600; margin-bottom:6px; }
+  small { color:var(--muted); display:block; margin-top:4px; }
+  input[type=file] { width:100%; }
+  .row { display:flex; gap:16px; flex-wrap:wrap; }
+  .row > div { flex:1; min-width:220px; }
+  input[type=range] { width:100%; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:10px 20px; font-size:15px; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  .pair { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-top:10px; }
+  .pair .head { display:flex; justify-content:space-between; gap:8px; font-weight:600; }
+  .score { color:var(--warn); }
+  .fn { color:var(--muted); font-size:13px; margin-top:4px; font-family:ui-monospace,Menlo,monospace; }
+  .err { background:var(--warnbg); color:var(--warn); border-radius:8px; padding:10px 12px; margin-top:10px; }
+  .none { color:var(--muted); }
+  h2 { font-size:16px; margin:0 0 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Code Plagiarism Checker</h1>
+  <p class="sub">Compares Python submissions by structure, so renamed variables don't hide copying.</p>
+
+  <div class="card">
+    <label for="files">Student submissions (.py)</label>
+    <input id="files" type="file" accept=".py" multiple>
+    <small>Select at least 2 files. Hold Cmd/Ctrl or Shift to pick several.</small>
+  </div>
+
+  <div class="card">
+    <label for="template">Starter code (optional)</label>
+    <input id="template" type="file" accept=".py">
+    <small>Code every student received. Its structure is ignored when scoring.</small>
+  </div>
+
+  <div class="card row">
+    <div>
+      <label for="th">Whole-file threshold: <span id="thv">0.80</span></label>
+      <input id="th" type="range" min="0.5" max="1" step="0.01" value="0.8">
+    </div>
+    <div>
+      <label for="fth">Function threshold: <span id="fthv">0.90</span></label>
+      <input id="fth" type="range" min="0.5" max="1" step="0.01" value="0.9">
+    </div>
+  </div>
+
+  <button id="go">Compare</button>
+  <div id="out"></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+$("th").oninput  = e => $("thv").textContent  = (+e.target.value).toFixed(2);
+$("fth").oninput = e => $("fthv").textContent = (+e.target.value).toFixed(2);
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;   // textContent: filenames can't inject HTML
+  return n;
+}
+const pct = x => (x * 100).toFixed(1) + "%";
+
+function section(title, sub) {
+  const c = el("div", "card");
+  c.appendChild(el("h2", null, title));
+  if (sub) c.appendChild(el("small", null, sub));
+  return c;
+}
+
+function render(data) {
+  const out = $("out");
+  out.replaceChildren();
+
+  const whole = section("Similar files", `${data.compared} files compared`);
+  if (!data.flagged.length) whole.appendChild(el("div", "none", "No file pairs above the threshold."));
+  data.flagged.forEach(p => {
+    const d = el("div", "pair");
+    const h = el("div", "head");
+    h.appendChild(el("span", null, `${p.a}  ↔  ${p.b}`));
+    h.appendChild(el("span", "score", pct(p.similarity)));
+    d.appendChild(h);
+    whole.appendChild(d);
+  });
+  out.appendChild(whole);
+
+  const fn = section("Similar functions", "Catches a single copied function inside an otherwise different file");
+  if (!data.function_matches.length) fn.appendChild(el("div", "none", "No matching functions above the threshold."));
+  data.function_matches.forEach(p => {
+    const d = el("div", "pair");
+    const h = el("div", "head");
+    h.appendChild(el("span", null, `${p.a}  ↔  ${p.b}`));
+    h.appendChild(el("span", "score", pct(p.max_similarity)));
+    d.appendChild(h);
+    p.matches.forEach(m => d.appendChild(el("div", "fn",
+      `${m.a_function}() line ${m.a_line}  ↔  ${m.b_function}() line ${m.b_line}  (${pct(m.similarity)})`)));
+    fn.appendChild(d);
+  });
+  out.appendChild(fn);
+
+  const problems = Object.entries(data.errors || {});
+  if (problems.length || (data.skipped || []).length) {
+    const c = section("Could not compare");
+    problems.forEach(([f, msg]) => c.appendChild(el("div", "err", `${f}: ${msg}`)));
+    (data.skipped || []).forEach(f => c.appendChild(el("div", "none", `${f}: too short to compare`)));
+    out.appendChild(c);
+  }
+}
+
+$("go").onclick = async () => {
+  const out = $("out");
+  const files = $("files").files;
+  if (files.length < 2) { out.replaceChildren(el("div", "err", "Select at least 2 files.")); return; }
+
+  const fd = new FormData();
+  for (const f of files) fd.append("files", f);
+  if ($("template").files[0]) fd.append("template", $("template").files[0]);
+
+  const q = new URLSearchParams({ threshold: $("th").value, function_threshold: $("fth").value });
+  $("go").disabled = true; $("go").textContent = "Comparing...";
+  try {
+    const r = await fetch("/compare?" + q, { method: "POST", body: fd });
+    const body = await r.json();
+    if (!r.ok) throw new Error(typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail));
+    render(body);
+  } catch (e) {
+    out.replaceChildren(el("div", "err", "Error: " + e.message));
+  } finally {
+    $("go").disabled = false; $("go").textContent = "Compare";
+  }
+};
+</script>
+</body>
+</html>
